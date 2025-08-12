@@ -50,7 +50,9 @@ use reth_rpc_eth_api::{
     RpcNodeCore, RpcReceipt, RpcTransaction, RpcTxReq,
 };
 use reth_rpc_eth_types::{receipt::EthReceiptConverter, EthConfig, EthSubscriptionIdProvider};
-use reth_rpc_layer::{AuthLayer, Claims, CompressionLayer, JwtAuthValidator, JwtSecret};
+use reth_rpc_layer::{
+    AuthLayer, Claims, CompressionLayer, JwtAuthValidator, JwtSecret, RequestDecompressionLayer,
+};
 use reth_storage_api::{
     AccountReader, BlockReader, ChangeSetReader, FullRpcProvider, ProviderBlock,
     StateProviderFactory,
@@ -1016,6 +1018,8 @@ pub struct RpcServerConfig<RpcMiddleware = Identity> {
     http_addr: Option<SocketAddr>,
     /// Control whether http responses should be compressed
     http_disable_compression: bool,
+    /// Control whether http request bodies should be decompressed
+    http_disable_request_decompression: bool,
     /// Configs for WS server
     ws_server_config: Option<ServerConfigBuilder>,
     /// Allowed CORS Domains for ws.
@@ -1042,6 +1046,7 @@ impl Default for RpcServerConfig<Identity> {
             http_cors_domains: None,
             http_addr: None,
             http_disable_compression: false,
+            http_disable_request_decompression: false,
             ws_server_config: None,
             ws_cors_domains: None,
             ws_addr: None,
@@ -1106,6 +1111,7 @@ impl<RpcMiddleware> RpcServerConfig<RpcMiddleware> {
             http_cors_domains: self.http_cors_domains,
             http_addr: self.http_addr,
             http_disable_compression: self.http_disable_compression,
+            http_disable_request_decompression: self.http_disable_request_decompression,
             ws_server_config: self.ws_server_config,
             ws_cors_domains: self.ws_cors_domains,
             ws_addr: self.ws_addr,
@@ -1130,6 +1136,15 @@ impl<RpcMiddleware> RpcServerConfig<RpcMiddleware> {
     /// Configure whether HTTP responses should be compressed
     pub const fn with_http_disable_compression(mut self, http_disable_compression: bool) -> Self {
         self.http_disable_compression = http_disable_compression;
+        self
+    }
+
+    /// Configure whether HTTP request bodies should be decompressed
+    pub const fn with_http_disable_request_decompression(
+        mut self,
+        http_disable_request_decompression: bool,
+    ) -> Self {
+        self.http_disable_request_decompression = http_disable_request_decompression;
         self
     }
 
@@ -1251,6 +1266,18 @@ impl<RpcMiddleware> RpcServerConfig<RpcMiddleware> {
         }
     }
 
+    /// Returns a [`RequestDecompressionLayer`] that adds request decompression support (gzip,
+    /// deflate, brotli, zstd) based on the `Content-Encoding` header
+    const fn maybe_request_decompression_layer(
+        disable_request_decompression: bool,
+    ) -> Option<RequestDecompressionLayer> {
+        if disable_request_decompression {
+            None
+        } else {
+            Some(RequestDecompressionLayer::new())
+        }
+    }
+
     /// Builds and starts the configured server(s): http, ws, ipc.
     ///
     /// If both http and ws are on the same port, they are combined into one server.
@@ -1314,6 +1341,9 @@ impl<RpcMiddleware> RpcServerConfig<RpcMiddleware> {
                         tower::ServiceBuilder::new()
                             .option_layer(Self::maybe_cors_layer(cors)?)
                             .option_layer(Self::maybe_jwt_layer(self.jwt_secret))
+                            .option_layer(Self::maybe_request_decompression_layer(
+                                self.http_disable_request_decompression,
+                            ))
                             .option_layer(Self::maybe_compression_layer(
                                 self.http_disable_compression,
                             )),
@@ -1393,6 +1423,9 @@ impl<RpcMiddleware> RpcServerConfig<RpcMiddleware> {
                     tower::ServiceBuilder::new()
                         .option_layer(Self::maybe_cors_layer(self.http_cors_domains.clone())?)
                         .option_layer(Self::maybe_jwt_layer(self.jwt_secret))
+                        .option_layer(Self::maybe_request_decompression_layer(
+                            self.http_disable_request_decompression,
+                        ))
                         .option_layer(Self::maybe_compression_layer(self.http_disable_compression)),
                 )
                 .set_rpc_middleware(

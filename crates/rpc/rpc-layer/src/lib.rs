@@ -17,7 +17,7 @@ mod compression_layer;
 mod jwt_validator;
 
 pub use auth_layer::{AuthService, ResponseFuture};
-pub use compression_layer::CompressionLayer;
+pub use compression_layer::{CompressionLayer, RequestDecompressionLayer};
 
 // Export alloy JWT types
 pub use alloy_rpc_types_engine::{Claims, JwtError, JwtSecret};
